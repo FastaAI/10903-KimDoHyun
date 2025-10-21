@@ -1,0 +1,79 @@
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+import pandas as pd
+import folium
+import re
+import os
+
+# ------------------------------------------------
+# 절대 경로 설정
+# ------------------------------------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+TEMPLATE_DIR = os.path.join(BASE_DIR, "templates")
+
+# ------------------------------------------------
+# FastAPI 앱 생성
+# ------------------------------------------------
+app = FastAPI()
+
+# 정적 파일 & 템플릿 설정
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+templates = Jinja2Templates(directory=TEMPLATE_DIR)
+
+# ------------------------------------------------
+# 데이터 로드 함수
+# ------------------------------------------------
+excel_path = os.path.join(BASE_DIR, "yield", "학교주소좌표.xlsx")
+
+def load_data():
+    df = pd.read_excel(excel_path, engine="openpyxl", header=0)
+    df = df.iloc[:, [0, 1, 2, 3]]
+    df.columns = ["학교이름", "주소", "x", "y"]
+
+    df["x"] = pd.to_numeric(df["x"], errors="coerce")
+    df["y"] = pd.to_numeric(df["y"], errors="coerce")
+
+    df = df.dropna(subset=["x", "y"])
+    df = df[(df["x"] != 0) & (df["y"] != 0)]
+    return df
+
+# ------------------------------------------------
+# 라우터
+# ------------------------------------------------
+@app.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    return templates.TemplateResponse("index.html", {"request": request})
+
+@app.get("/search", response_class=HTMLResponse)
+def search_school(request: Request, name: str = ""):
+    df = load_data()
+    result_map = None
+    message = ""
+
+    if name:
+        row = df[df["학교이름"].str.contains(name, flags=re.IGNORECASE, regex=True)]
+        if row.empty:
+            message = f"❌ '{name}' 해당 학교를 찾을 수 없습니다."
+        else:
+            x = row.iloc[0]["x"]
+            y = row.iloc[0]["y"]
+            school = row.iloc[0]["학교이름"]
+            addr = row.iloc[0]["주소"]
+
+            m = folium.Map(location=[y, x], zoom_start=15)
+            folium.Marker(
+                [y, x],
+                popup=f"{school}<br>{addr}",
+                icon=folium.Icon(color="blue")
+            ).add_to(m)
+            result_map = m._repr_html_()
+
+    return templates.TemplateResponse("index.html", {
+        "request": request,
+        "map": result_map,
+        "message": message,
+        "search": name
+    })
